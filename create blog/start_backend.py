@@ -11,10 +11,10 @@ from dotenv import load_dotenv
 load_dotenv()
 
 if __name__ == "__main__":
-    print("🚀 Starting AI Blog Generator Backend...")
-    print("📍 API will be available at: http://localhost:8000")
-    print("📚 API Documentation at: http://localhost:8000/docs")
-    print("🔍 Health Check at: http://localhost:8000/health")
+    print("Starting AI Blog Generator Backend...")
+    print("API will be available at: http://localhost:8000")
+    print("API Documentation at: http://localhost:8000/docs")
+    print("Health Check at: http://localhost:8000/health")
     print("\nPress Ctrl+C to stop the server")
     print("-" * 50)
     
@@ -24,14 +24,14 @@ if __name__ == "__main__":
     model = os.getenv("MODEL", "gemini-1.5-flash")
     
     if not gemini_key:
-        print("⚠️  Warning: GEMINI_API_KEY not found in environment variables")
+        print("Warning: GEMINI_API_KEY not found in environment variables")
         print("   Blog generation features will not work properly")
     
     if not serper_key:
-        print("⚠️  Warning: SERPER_API_KEY not found in environment variables")
+        print("Warning: SERPER_API_KEY not found in environment variables")
         print("   Query expansion features may be limited")
     
-    print(f"🤖 Using Gemini model: {model}")
+    print(f"Using Gemini model: {model}")
     print("-" * 50)
     
     # Start the server

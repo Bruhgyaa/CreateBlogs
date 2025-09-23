@@ -96,3 +96,4 @@ Your AI Blog Generator is now running with:
 - ✅ FastAPI backend with auto-reload
 
 Generate amazing blogs in seconds! 🚀
+

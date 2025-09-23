@@ -1,7 +1,8 @@
 import os
 import logging
 import google.generativeai as genai
-from typing import List, Optional
+from typing import List, Optional, Tuple, Dict, Any
+import json
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -64,6 +65,32 @@ class GeminiService:
         except Exception as e:
             logger.error(f"Error generating blog content: {str(e)}", exc_info=True)
             raise
+
+    async def generate_blog_with_citations(
+        self,
+        style: str,
+        focus_keywords: str,
+        expanded_queries: List[str],
+        video_links: Optional[List[str]] = None,
+        other_links: Optional[List[str]] = None
+    ) -> Tuple[str, List[Dict[str, Any]]]:
+        """Generate blog content and structured citations.
+
+        Returns:
+            (content_without_metadata, references)
+        """
+        logger.info(f"Generating blog with citations; style={style}")
+        try:
+            prompt = self._build_prompt_with_citations(style, focus_keywords, expanded_queries, video_links, other_links)
+            logger.debug("Sending prompt (with citations) to Gemini")
+            response = await self.model.generate_content_async(prompt)
+            raw_text = response.text or ""
+
+            content, references = self._parse_citations(raw_text)
+            return content, references
+        except Exception as e:
+            logger.error(f"Error generating blog with citations: {str(e)}", exc_info=True)
+            return "", []
 
     def _build_classic_prompt(
         self,
@@ -149,6 +176,58 @@ class GeminiService:
         prompt += "\n\nMake the content 1000-1500 words, professional, and actionable for business readers."
         
         return prompt
+
+    def _build_prompt_with_citations(
+        self,
+        style: str,
+        focus_keywords: str,
+        expanded_queries: List[str],
+        video_links: Optional[List[str]] = None,
+        other_links: Optional[List[str]] = None
+    ) -> str:
+        """Wrap base prompt with explicit citation instructions and output contract."""
+        base = self._build_classic_prompt(focus_keywords, expanded_queries, video_links, other_links) \
+            if style == "classic" else \
+            self._build_professional_prompt(focus_keywords, expanded_queries, video_links, other_links)
+
+        video_str = ", ".join(video_links or [])
+        other_str = ", ".join(other_links or [])
+
+        contract = f"""
+
+        CITATION REQUIREMENTS:
+        - When a sentence uses information inspired by a specific source, add an inline marker like [ref:1] at the end of that sentence.
+        - Use separate reference indexes for each distinct source.
+        - For video sources, include an approximate hh:mm:ss timestamp string for where the idea appears.
+        - After the article, output one single line starting with: CITATIONS_JSON: followed by a minified JSON object with this schema:
+          {{"citations":[{{"ref":<int>,"type":"video"|"article","source":"<url>","timestamp":"hh:mm:ss"|"","sentences":[<int>,...]}}]}}
+        - Sentence indexes are 1-based in the final rendered article.
+        - Sources pool:
+          videos=[{video_str}]
+          articles=[{other_str}]
+        - Ensure the JSON is valid and on a single line.
+        """
+
+        return base + "\n\n" + contract
+
+    def _parse_citations(self, raw_text: str) -> Tuple[str, List[Dict[str, Any]]]:
+        """Extract the citations JSON from the raw model output and return clean content and references."""
+        if not raw_text:
+            return "", []
+
+        marker = "CITATIONS_JSON:"
+        if marker not in raw_text:
+            return raw_text, []
+
+        try:
+            content, json_part = raw_text.split(marker, 1)
+            json_line = json_part.strip().splitlines()[0].strip()
+            data = json.loads(json_line)
+            refs = data.get("citations", []) if isinstance(data, dict) else []
+            return content.strip(), refs
+        except Exception as e:
+            logger.error(f"Failed to parse citations JSON: {str(e)}", exc_info=True)
+            return raw_text, []
 
     async def generate_title_suggestions(self, keywords: str, style: str) -> List[str]:
         """Generate title suggestions for the blog post"""

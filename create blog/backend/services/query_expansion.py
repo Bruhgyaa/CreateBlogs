@@ -1,6 +1,6 @@
 import re
 import requests
-from typing import List, Dict, Set
+from typing import List, Dict, Set, Tuple
 from urllib.parse import urlparse
 import os
 from dotenv import load_dotenv
@@ -49,6 +49,40 @@ class QueryExpansionService:
         cleaned_queries = self._clean_queries(expanded_queries)
         
         return list(cleaned_queries)[:15]  # Limit to 15 most relevant queries
+
+    async def expand_queries_clustered(self, focus_keywords: str, links: List[str] = None) -> Dict[str, List[str]]:
+        """Expand and cluster keywords into Focus, Secondary, and Semantic groups.
+
+        Args:
+            focus_keywords: Primary target keyword phrase (e.g., "AI blog generator")
+            links: Optional list of links to analyze
+
+        Returns:
+            Dict with keys: focus, secondary, semantic
+        """
+        # 1) Get the flat expansions we already produce
+        flat_expansions = await self.expand_queries(focus_keywords, links)
+
+        # 2) Derive broader semantic topics (used to strengthen semantic bucket)
+        semantic_topics = await self._generate_related_topics(focus_keywords)
+
+        # 3) Cluster into focus/secondary/semantic buckets
+        clustered = self._cluster_queries(
+            focus_keywords=focus_keywords,
+            candidates=set(map(str.lower, flat_expansions)),
+            semantic_topics=set(map(str.lower, semantic_topics))
+        )
+
+        # 4) Return compact, deduplicated lists with original casing where possible
+        def restore_original_case(items: List[str], originals: List[str]) -> List[str]:
+            original_map = {s.lower(): s for s in originals}
+            return [original_map.get(it.lower(), it) for it in items]
+
+        return {
+            'focus': restore_original_case(clustered['focus'], flat_expansions + [focus_keywords]),
+            'secondary': restore_original_case(clustered['secondary'], flat_expansions),
+            'semantic': restore_original_case(clustered['semantic'], flat_expansions + list(semantic_topics))
+        }
 
     async def _expand_keywords(self, keywords: str) -> Set[str]:
         """Expand keywords using semantic variations and synonyms"""
@@ -288,3 +322,77 @@ class QueryExpansionService:
         
         similarity = intersection / union if union > 0 else 0
         return similarity > 0.7  # 70% similarity threshold
+
+    def _cluster_queries(self, focus_keywords: str, candidates: Set[str], semantic_topics: Set[str]) -> Dict[str, List[str]]:
+        """Cluster expanded keywords into Focus, Secondary, and Semantic groups.
+
+        Heuristics:
+        - Focus: exact phrase, close variants, and short-tail modifiers tightly containing the focus phrase
+        - Secondary: supportive mid/long-tail phrases that extend or qualify the focus
+        - Semantic: broader contextual topics and category-level terms
+        """
+        focus_lower = focus_keywords.strip().lower()
+
+        focus_bucket: List[str] = []
+        secondary_bucket: List[str] = []
+        semantic_bucket: List[str] = []
+
+        # Always include the primary focus
+        focus_bucket.append(focus_lower)
+
+        # Identify tight variants: pluralization, simple prefix/suffix around exact phrase
+        def is_tight_variant(candidate: str) -> bool:
+            if candidate == focus_lower:
+                return True
+            # Contains focus phrase verbatim and is not much longer
+            if focus_lower in candidate and len(candidate) <= len(focus_lower) + 10:
+                return True
+            # Small edit distance approximation via token overlap
+            focus_tokens = set(focus_lower.split())
+            cand_tokens = set(candidate.split())
+            overlap = len(focus_tokens & cand_tokens) / max(1, len(focus_tokens))
+            return overlap >= 0.8
+
+        # Secondary heuristic: contains focus head terms but meaningfully extends them
+        focus_head_terms = set(focus_lower.split()[:2])  # rough head terms
+
+        for cand in candidates:
+            if cand == focus_lower:
+                continue
+
+            if is_tight_variant(cand):
+                if cand not in focus_bucket:
+                    focus_bucket.append(cand)
+                continue
+
+            cand_tokens = set(cand.split())
+            head_overlap = len(focus_head_terms & cand_tokens) > 0
+
+            if head_overlap and (focus_lower in cand or len(cand_tokens) > len(set(focus_lower.split()))):
+                secondary_bucket.append(cand)
+                continue
+
+            semantic_bucket.append(cand)
+
+        # Strengthen semantic bucket with broader topics derived separately
+        for topic in semantic_topics:
+            if topic not in focus_bucket and topic not in secondary_bucket and topic not in semantic_bucket:
+                semantic_bucket.append(topic)
+
+        # De-duplicate while preserving order and cap sizes for practicality
+        def dedupe_keep_order(items: List[str], limit: int) -> List[str]:
+            seen: Set[str] = set()
+            out: List[str] = []
+            for it in items:
+                if it not in seen and len(it.strip()) > 2:
+                    seen.add(it)
+                    out.append(it)
+                if len(out) >= limit:
+                    break
+            return out
+
+        return {
+            'focus': dedupe_keep_order(focus_bucket, 5),
+            'secondary': dedupe_keep_order(secondary_bucket, 10),
+            'semantic': dedupe_keep_order(semantic_bucket, 15)
+        }
