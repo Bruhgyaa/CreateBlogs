@@ -16,6 +16,7 @@ An intelligent blog generation tool powered by Google Gemini that creates high-q
 - **Frontend**: Streamlit for clean, interactive user interface
 - **APIs**: Google Gemini models, Serper API for web search
 - **Query Expansion**: Custom Query Fan-Out implementation
+- **Google Ad analytics**: check the effectiveness of the keyword
 
 ## Setup Instructions
 
